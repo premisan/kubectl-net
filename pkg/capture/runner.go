@@ -73,7 +73,7 @@ func (r *Runner) Run(parentCtx context.Context) error {
 	)
 
 	if useEphemeral {
-		debugContainerName, err := clientCtx.EnsureEphemeralContainer(ctx, opts.PodName, targetContainer, opts.DebugImage, logWriter)
+		debugContainerName, err := clientCtx.EnsureEphemeralContainer(ctx, opts.PodName, targetContainer, opts.DebugImage, "cap", logWriter)
 		if err != nil {
 			if opts.Mode == ModeEphemeral {
 				return err

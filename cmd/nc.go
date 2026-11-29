@@ -151,6 +151,7 @@ Modes:
 			opts.podName,
 			resolvedContainer,
 			opts.flags.resolveDebugImage(k8s.DefaultDebugImage),
+			"nc",
 			ncArgs,
 			os.Stdin,
 			os.Stdout,

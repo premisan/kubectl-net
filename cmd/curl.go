@@ -79,6 +79,7 @@ BEFORE POD_NAME. Everything AFTER POD_NAME is passed verbatim to curl (-v, -k, -
 			opts.podName,
 			resolvedContainer,
 			opts.flags.resolveDebugImage(k8s.DefaultDebugImage),
+			"curl",
 			finalCurlCmd,
 			os.Stdin,
 			os.Stdout,

@@ -32,7 +32,22 @@ type EphemeralOptions struct {
 	LogWriter       io.Writer
 }
 
-func findReusableEphemeralContainer(pod *corev1.Pod, debugImage string, requirePrivileged bool) string {
+// DebugContainerNamePrefix returns the ephemeral container name prefix for a subcommand
+// (e.g. "kubectl-net-curl", "kubectl-net-cap"). Falls back to "kubectl-net-debug" if empty.
+func DebugContainerNamePrefix(subcommand string) string {
+	subcommand = strings.TrimSpace(subcommand)
+	if subcommand == "" {
+		return "kubectl-net-debug"
+	}
+	if strings.HasPrefix(subcommand, "kubectl-net-") {
+		return subcommand
+	}
+	return "kubectl-net-" + subcommand
+}
+
+func findReusableEphemeralContainer(pod *corev1.Pod, namePrefix string, debugImage string, requirePrivileged bool) string {
+	prefixWithDash := DebugContainerNamePrefix(namePrefix) + "-"
+
 	specByName := make(map[string]corev1.EphemeralContainer, len(pod.Spec.EphemeralContainers))
 	for _, ec := range pod.Spec.EphemeralContainers {
 		specByName[ec.Name] = ec
@@ -42,7 +57,7 @@ func findReusableEphemeralContainer(pod *corev1.Pod, debugImage string, requireP
 		if status.State.Running == nil {
 			continue
 		}
-		if !strings.HasPrefix(status.Name, "kubectl-net-") && !strings.HasPrefix(status.Name, "knet-debug") {
+		if !strings.HasPrefix(status.Name, prefixWithDash) {
 			continue
 		}
 		ec, ok := specByName[status.Name]
@@ -67,13 +82,14 @@ func (c *ClientContext) EnsureEphemeralContainer(
 	podName string,
 	targetContainer string,
 	debugImage string,
+	subcommand string,
 	logWriter io.Writer,
 ) (string, error) {
 	return c.EnsureEphemeralContainerWithOptions(ctx, EphemeralOptions{
 		PodName:         podName,
 		TargetContainer: targetContainer,
 		DebugImage:      debugImage,
-		NamePrefix:      "kubectl-net-debug",
+		NamePrefix:      DebugContainerNamePrefix(subcommand),
 		Privileged:      true,
 		WaitTimeout:     DefaultEphemeralWaitTimeout,
 		LogWriter:       logWriter,
@@ -90,10 +106,7 @@ func (c *ClientContext) EnsureEphemeralContainerWithOptions(
 	if debugImage == "" {
 		debugImage = DefaultDebugImage
 	}
-	namePrefix := opts.NamePrefix
-	if namePrefix == "" {
-		namePrefix = "kubectl-net-debug"
-	}
+	namePrefix := DebugContainerNamePrefix(opts.NamePrefix)
 	waitTimeout := opts.WaitTimeout
 	if waitTimeout <= 0 {
 		waitTimeout = DefaultEphemeralWaitTimeout
@@ -104,8 +117,8 @@ func (c *ClientContext) EnsureEphemeralContainerWithOptions(
 		return "", err
 	}
 
-	// Reuse an existing running kubectl-net ephemeral container only when its image (and privilege requirement) matches.
-	if existing := findReusableEphemeralContainer(pod, debugImage, opts.Privileged); existing != "" {
+	// Reuse an existing running ephemeral container only when its subcommand prefix, image, and privilege requirement match.
+	if existing := findReusableEphemeralContainer(pod, namePrefix, debugImage, opts.Privileged); existing != "" {
 		return existing, nil
 	}
 
@@ -191,6 +204,7 @@ func (c *ClientContext) RunInEphemeral(
 	podName string,
 	targetContainer string,
 	debugImage string,
+	subcommand string,
 	cmd []string,
 	stdin io.Reader,
 	stdout io.Writer,
@@ -204,7 +218,7 @@ func (c *ClientContext) RunInEphemeral(
 			PodName:         podName,
 			TargetContainer: targetContainer,
 			DebugImage:      debugImage,
-			NamePrefix:      "kubectl-net-debug",
+			NamePrefix:      DebugContainerNamePrefix(subcommand),
 			Privileged:      true,
 			WaitTimeout:     DefaultEphemeralWaitTimeout,
 			LogWriter:       logWriter,
@@ -284,7 +298,7 @@ func NewEphemeralCaptureEngine(
 
 // Start attaches an ephemeral debug container and streams tcpdump output
 func (e *EphemeralCaptureEngine) Start(ctx context.Context, pcapWriter io.Writer, logWriter io.Writer) error {
-	debugContainerName, err := e.clientCtx.EnsureEphemeralContainer(ctx, e.PodName, e.TargetContainer, e.DebugImage, logWriter)
+	debugContainerName, err := e.clientCtx.EnsureEphemeralContainer(ctx, e.PodName, e.TargetContainer, e.DebugImage, "cap", logWriter)
 	if err != nil {
 		return err
 	}
