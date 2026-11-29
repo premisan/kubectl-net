@@ -8,16 +8,16 @@ Leveraging the standard Kubernetes **Ephemeral Debug Containers** mechanism, it 
 
 1. **Real-time Packet Capture (`cap`)**
 2. **Pod-to-Pod & External HTTP(S) Request Testing (`curl`)**
-3. **ICMP Ping Testing (`ping`)**
-4. **DNS Resolution Diagnostics (`dig`)**
+3. **DNS Resolution Diagnostics (`dig`)**
+4. **MySQL Client Connectivity & Querying (`mysql`)**
 5. **Netcat Port Connectivity & Listen Testing (`nc`)**
-6. **Telnet TCP Connectivity & Banner Testing (`telnet`)**
-7. **Socket, Listening Port & Routing Inspection (`netstat`)**
-8. **Interactive Network Debug Shell (`sh`)**
-9. **Repeated Loop Command Execution (`while`)**
-10. **MySQL Client Connectivity & Querying (`mysql`)**
-11. **PostgreSQL Client Connectivity & Querying (`psql`)**
-12. **Redis CLI Connectivity & Command Execution (`redis`)**
+6. **Socket, Listening Port & Routing Inspection (`netstat`)**
+7. **ICMP Ping Testing (`ping`)**
+8. **PostgreSQL Client Connectivity & Querying (`psql`)**
+9. **Redis CLI Connectivity & Command Execution (`redis`)**
+10. **Interactive Network Debug Shell (`sh`)**
+11. **Telnet TCP Connectivity & Banner Testing (`telnet`)**
+12. **Repeated Loop Command Execution (`while`)**
 
 ---
 
@@ -29,7 +29,7 @@ Leveraging the standard Kubernetes **Ephemeral Debug Containers** mechanism, it 
   * Attaches an ephemeral debug container directly into the target pod's network namespace without restarting the pod or copying files into the original container.
   * DB client subcommands (`mysql`, `psql`, `redis`) attach **non-privileged** ephemeral containers using official `latest` images (`mysql:latest`, `postgres:latest`, `redis:latest`) and reuse existing running containers only when the image matches.
 * **Unified Argument Position & Conflict-Free Flag Passthrough**:
-  * All `kubectl-net` flags are placed **before `POD_NAME`**, and everything **after `POD_NAME`** belongs exclusively to the target command (`curl`, `telnet`, `netstat`, `mysql`, `psql`, `redis-cli`, `ping`, `dig`, `nc`, `cap`, `while`). This completely avoids flag collisions such as `-h`, `-n`, `-c`, `-p`, and `-v`.
+  * All `kubectl-net` flags are placed **before `POD_NAME`**, and everything **after `POD_NAME`** belongs exclusively to the target command (`cap`, `curl`, `dig`, `mysql`, `nc`, `netstat`, `ping`, `psql`, `redis-cli`, `telnet`, `while`). This completely avoids flag collisions such as `-h`, `-n`, `-c`, `-p`, and `-v`.
 
 ---
 
@@ -106,39 +106,13 @@ kubectl net <subcommand> [KUBECTL_NET_FLAGS...] <POD_NAME> [COMMAND_OPTIONS_AND_
 ```
 
 * **Before `<POD_NAME>`**: `kubectl-net` flags (`-n/--namespace`, `-c/--container`, `--image`, `--kubeconfig`, `--context`, `-v/--verbose`, and `-i/--interval` for `while`).
-* **After `<POD_NAME>`**: Options and arguments belonging solely to the target command (passed verbatim for `curl`, `telnet`, `netstat`, `while`, `mysql`, `psql`, and `redis`).
+* **After `<POD_NAME>`**: Options and arguments belonging solely to the target command (passed verbatim for `curl`, `mysql`, `netstat`, `psql`, `redis`, `telnet`, and `while`).
 
 ---
 
 ## 📖 Subcommands & Usage
 
-### 1. `kubectl net curl` (Pod Network Curl Test)
-Send HTTP/HTTPS requests directly from inside a target pod's network environment to other pods, internal cluster services, or external endpoints. **All standard curl flags after `POD_NAME` are passed verbatim**.
-
-```bash
-# Basic GET request (Target Pod -> Internal Service)
-kubectl net curl my-pod http://backend-service.default.svc:8080/healthz
-
-# Verbose output (-v), insecure SSL (-k), custom headers, and POST data payload
-kubectl net curl my-pod -v -k -X POST -H "Content-Type: application/json" \
-  -d '{"name":"test"}' https://api.external.com/v1/data
-
-# Target a specific namespace and container (kubectl-net flags before POD_NAME)
-kubectl net curl -n production -c app-container my-pod --connect-timeout 3 -I https://google.com
-```
-
-### 2. `kubectl net ping` (ICMP Ping Test)
-Send ICMP Echo requests from inside a target pod to another pod IP, node IP, gateway, or external IP to verify reachability and measure round-trip time (RTT).
-
-```bash
-# Ping another pod IP (default: 4 packets)
-kubectl net ping my-pod 10.244.1.25
-
-# Target pod in a specific namespace with custom packet count (-C) and timeout (-t)
-kubectl net ping -n default my-pod 8.8.8.8 -C 10 -t 3
-```
-
-### 3. `kubectl net cap` (Packet Capture)
+### 1. `kubectl net cap` (Packet Capture)
 Capture network packets on a target pod in real time and stream them directly into a local **Wireshark GUI**, export to a **.pcap file**, or pipe to **stdout (tshark integration)**.
 
 ```bash
@@ -155,7 +129,22 @@ kubectl net cap my-pod -o ./capture.pcap
 kubectl net cap my-pod -o - | tshark -r -
 ```
 
-### 4. `kubectl net dig` (DNS Resolution Diagnostics)
+### 2. `kubectl net curl` (Pod Network Curl Test)
+Send HTTP/HTTPS requests directly from inside a target pod's network environment to other pods, internal cluster services, or external endpoints. **All standard curl flags after `POD_NAME` are passed verbatim**.
+
+```bash
+# Basic GET request (Target Pod -> Internal Service)
+kubectl net curl my-pod http://backend-service.default.svc:8080/healthz
+
+# Verbose output (-v), insecure SSL (-k), custom headers, and POST data payload
+kubectl net curl my-pod -v -k -X POST -H "Content-Type: application/json" \
+  -d '{"name":"test"}' https://api.external.com/v1/data
+
+# Target a specific namespace and container (kubectl-net flags before POD_NAME)
+kubectl net curl -n production -c app-container my-pod --connect-timeout 3 -I https://google.com
+```
+
+### 3. `kubectl net dig` (DNS Resolution Diagnostics)
 Inspect DNS resolution via the pod's DNS configuration (CoreDNS) for cluster-internal service names or external domains.
 
 ```bash
@@ -167,6 +156,23 @@ kubectl net dig -n default my-pod google.com -t AAAA
 
 # Query directly via a specific DNS server IP
 kubectl net dig -n production my-pod kubernetes.default.svc.cluster.local -s 10.96.0.10
+```
+
+### 4. `kubectl net mysql` (MySQL Client Test & Query)
+Connect to a MySQL/MariaDB server from inside a target pod's network namespace using an Ephemeral Debug Container (default image: `mysql:latest`, override via `--image`). Interactive sessions automatically allocate a TTY for safe password prompts (`-p`) and REPL queries; piped or redirected I/O automatically switches to non-TTY mode.
+
+```bash
+# Interactive MySQL connection with password prompt
+kubectl net mysql my-pod -h mysql-svc.default.svc -u admin -p mydb
+
+# Target pod in a specific namespace and custom port
+kubectl net mysql -n production my-pod -h 10.0.10.25 -P 3306 -u appuser -p mydb
+
+# Execute a single test query
+kubectl net mysql -n production my-pod -h mysql-svc -u admin -p -e "SELECT 1;"
+
+# Override debug container image (e.g., MariaDB or private registry)
+kubectl net mysql --image mariadb:latest -n production my-pod -h db.internal -u root -p
 ```
 
 ### 5. `kubectl net nc` (Netcat Port Connectivity & Listen Test)
@@ -195,21 +201,7 @@ kubectl net nc my-pod -l 8080 -k
 kubectl net nc my-pod -l 5353 -u
 ```
 
-### 6. `kubectl net telnet` (Telnet TCP Connectivity Test)
-Test TCP port connectivity and inspect protocol banners (HTTP, SMTP, Redis, etc.) interactively from inside a target pod using `telnet` (bundled in `nicolaka/netshoot:latest` via `busybox-extras`). All arguments after `POD_NAME` are passed verbatim to `telnet`.
-
-```bash
-# Test TCP connectivity to an internal service port
-kubectl net telnet my-pod backend-service 8080
-
-# Target pod in a specific namespace
-kubectl net telnet -n production my-pod 10.244.1.25 3306
-
-# Inspect service banner interactively (press Ctrl+] then 'quit' to exit)
-kubectl net telnet -n default my-pod mail.internal 25
-```
-
-### 7. `kubectl net netstat` (Socket, Port & Routing Table Inspection)
+### 6. `kubectl net netstat` (Socket, Port & Routing Table Inspection)
 Inspect active network connections, listening TCP/UDP ports (with PID/program names), kernel routing tables, interface counters, and protocol statistics from inside a target pod using `netstat`. All arguments after `POD_NAME` are passed verbatim to `netstat` (running with no extra arguments executes plain `netstat`).
 
 ```bash
@@ -230,46 +222,18 @@ kubectl net netstat my-pod -i
 kubectl net netstat -n default my-pod -c -ant
 ```
 
-### 8. `kubectl net sh` (Interactive Debug Shell)
-Launch an interactive `netshoot` shell sharing the target pod's network namespace, granting full access to diagnostic utilities such as `nmap`, `iperf3`, `netstat`, `traceroute`, `tcpdump`, and more.
+### 7. `kubectl net ping` (ICMP Ping Test)
+Send ICMP Echo requests from inside a target pod to another pod IP, node IP, gateway, or external IP to verify reachability and measure round-trip time (RTT).
 
 ```bash
-kubectl net sh -n default my-pod
+# Ping another pod IP (default: 4 packets)
+kubectl net ping my-pod 10.244.1.25
+
+# Target pod in a specific namespace with custom packet count (-C) and timeout (-t)
+kubectl net ping -n default my-pod 8.8.8.8 -C 10 -t 3
 ```
 
-### 9. `kubectl net while` (Repeated Loop Command Execution)
-Repeatedly execute any command at a fixed interval inside the target pod's debug container (`while true; do <command>; echo; sleep <interval>; done`). `--interval` (`-i`) defaults to `1` second and must be placed **before `POD_NAME`** alongside any other `kubectl-net` flags. Everything after `POD_NAME` is passed verbatim to the debug container.
-
-```bash
-# Repeat curl every 1 second (default interval)
-kubectl net while my-pod curl -v https://ifconfig.me/
-
-# Repeat curl every 5 seconds (--interval or -i before POD_NAME)
-kubectl net while --interval 5 my-pod curl -v https://ifconfig.me/
-kubectl net while -i 5 my-pod curl -v https://ifconfig.me/
-
-# Target a specific namespace and repeat every 2 seconds
-kubectl net while -n production -i 2 my-pod curl -s -I http://backend-service:8080/healthz
-```
-
-### 10. `kubectl net mysql` (MySQL Client Test & Query)
-Connect to a MySQL/MariaDB server from inside a target pod's network namespace using an Ephemeral Debug Container (default image: `mysql:latest`, override via `--image`). Interactive sessions automatically allocate a TTY for safe password prompts (`-p`) and REPL queries; piped or redirected I/O automatically switches to non-TTY mode.
-
-```bash
-# Interactive MySQL connection with password prompt
-kubectl net mysql my-pod -h mysql-svc.default.svc -u admin -p mydb
-
-# Target pod in a specific namespace and custom port
-kubectl net mysql -n production my-pod -h 10.0.10.25 -P 3306 -u appuser -p mydb
-
-# Execute a single test query
-kubectl net mysql -n production my-pod -h mysql-svc -u admin -p -e "SELECT 1;"
-
-# Override debug container image (e.g., MariaDB or private registry)
-kubectl net mysql --image mariadb:latest -n production my-pod -h db.internal -u root -p
-```
-
-### 11. `kubectl net psql` (PostgreSQL Client Test & Query)
+### 8. `kubectl net psql` (PostgreSQL Client Test & Query)
 Connect to a PostgreSQL server from inside a target pod's network namespace using `psql` (default image: `postgres:latest`, override via `--image`).
 
 ```bash
@@ -286,7 +250,7 @@ kubectl net psql -n production my-pod "postgresql://postgres@pg.internal:5432/my
 kubectl net psql --image postgres:alpine my-pod -h pg-svc -U postgres
 ```
 
-### 12. `kubectl net redis` (Redis CLI Test & Command Execution)
+### 9. `kubectl net redis` (Redis CLI Test & Command Execution)
 Connect to a Redis server from inside a target pod's network namespace using `redis-cli` (default image: `redis:latest`, override via `--image`).
 
 ```bash
@@ -301,6 +265,42 @@ kubectl net redis -n production my-pod -h elasticache.internal -p 6379 --tls -c 
 
 # Override debug container image (e.g., lightweight alpine or private registry)
 kubectl net redis --image redis:alpine my-pod -h redis-svc PING
+```
+
+### 10. `kubectl net sh` (Interactive Debug Shell)
+Launch an interactive `netshoot` shell sharing the target pod's network namespace, granting full access to diagnostic utilities such as `nmap`, `iperf3`, `netstat`, `traceroute`, `tcpdump`, and more.
+
+```bash
+kubectl net sh -n default my-pod
+```
+
+### 11. `kubectl net telnet` (Telnet TCP Connectivity Test)
+Test TCP port connectivity and inspect protocol banners (HTTP, SMTP, Redis, etc.) interactively from inside a target pod using `telnet` (bundled in `nicolaka/netshoot:latest` via `busybox-extras`). All arguments after `POD_NAME` are passed verbatim to `telnet`.
+
+```bash
+# Test TCP connectivity to an internal service port
+kubectl net telnet my-pod backend-service 8080
+
+# Target pod in a specific namespace
+kubectl net telnet -n production my-pod 10.244.1.25 3306
+
+# Inspect service banner interactively (press Ctrl+] then 'quit' to exit)
+kubectl net telnet -n default my-pod mail.internal 25
+```
+
+### 12. `kubectl net while` (Repeated Loop Command Execution)
+Repeatedly execute any command at a fixed interval inside the target pod's debug container (`while true; do <command>; echo; sleep <interval>; done`). `--interval` (`-i`) defaults to `1` second and must be placed **before `POD_NAME`** alongside any other `kubectl-net` flags. Everything after `POD_NAME` is passed verbatim to the debug container.
+
+```bash
+# Repeat curl every 1 second (default interval)
+kubectl net while my-pod curl -v https://ifconfig.me/
+
+# Repeat curl every 5 seconds (--interval or -i before POD_NAME)
+kubectl net while --interval 5 my-pod curl -v https://ifconfig.me/
+kubectl net while -i 5 my-pod curl -v https://ifconfig.me/
+
+# Target a specific namespace and repeat every 2 seconds
+kubectl net while -n production -i 2 my-pod curl -s -I http://backend-service:8080/healthz
 ```
 
 ---
