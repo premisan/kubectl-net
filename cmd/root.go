@@ -61,6 +61,9 @@ Unified Argument Convention:
   # Inspect listening ports and active connections inside pod:
   kubectl net netstat -n default my-pod -tulnp
 
+  # TLS/SSL connection test and certificate verification via openssl:
+  kubectl net openssl -n default my-pod s_client -connect example.com:443 -servername example.com
+
   # Interactive network troubleshooting shell:
   kubectl net sh -n default my-pod
 
