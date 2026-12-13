@@ -45,6 +45,36 @@ func DebugContainerNamePrefix(subcommand string) string {
 	return "kubectl-net-" + subcommand
 }
 
+func buildEphemeralSecurityContext(privileged bool) *corev1.SecurityContext {
+	if !privileged {
+		return nil
+	}
+	priv := true
+	runAsNonRoot := false
+	runAsUser := int64(0)
+	return &corev1.SecurityContext{
+		Privileged:   &priv,
+		RunAsNonRoot: &runAsNonRoot,
+		RunAsUser:    &runAsUser,
+		Capabilities: &corev1.Capabilities{
+			Add: []corev1.Capability{"NET_ADMIN", "NET_RAW"},
+		},
+	}
+}
+
+func hasPrivilegedRootSecurityContext(sc *corev1.SecurityContext) bool {
+	if sc == nil || sc.Privileged == nil || !*sc.Privileged {
+		return false
+	}
+	if sc.RunAsUser == nil || *sc.RunAsUser != 0 {
+		return false
+	}
+	if sc.RunAsNonRoot != nil && *sc.RunAsNonRoot {
+		return false
+	}
+	return true
+}
+
 func findReusableEphemeralContainer(pod *corev1.Pod, namePrefix string, debugImage string, requirePrivileged bool) string {
 	prefixWithDash := DebugContainerNamePrefix(namePrefix) + "-"
 
@@ -65,7 +95,7 @@ func findReusableEphemeralContainer(pod *corev1.Pod, namePrefix string, debugIma
 			continue
 		}
 		if requirePrivileged {
-			if ec.SecurityContext == nil || ec.SecurityContext.Privileged == nil || !*ec.SecurityContext.Privileged {
+			if !hasPrivilegedRootSecurityContext(ec.SecurityContext) {
 				continue
 			}
 		}
@@ -132,16 +162,7 @@ func (c *ClientContext) EnsureEphemeralContainerWithOptions(
 			debugContainerName, debugImage, opts.PodName)
 	}
 
-	var securityContext *corev1.SecurityContext
-	if opts.Privileged {
-		privileged := true
-		securityContext = &corev1.SecurityContext{
-			Privileged: &privileged,
-			Capabilities: &corev1.Capabilities{
-				Add: []corev1.Capability{"NET_ADMIN", "NET_RAW"},
-			},
-		}
-	}
+	securityContext := buildEphemeralSecurityContext(opts.Privileged)
 
 	ec := corev1.EphemeralContainer{
 		EphemeralContainerCommon: corev1.EphemeralContainerCommon{

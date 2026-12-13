@@ -26,9 +26,36 @@ func TestDebugContainerNamePrefix(t *testing.T) {
 	}
 }
 
+func TestBuildEphemeralSecurityContext(t *testing.T) {
+	if sc := buildEphemeralSecurityContext(false); sc != nil {
+		t.Fatalf("buildEphemeralSecurityContext(false) = %#v, want nil", sc)
+	}
+
+	sc := buildEphemeralSecurityContext(true)
+	if sc == nil {
+		t.Fatal("buildEphemeralSecurityContext(true) = nil, want non-nil")
+	}
+	if sc.Privileged == nil || !*sc.Privileged {
+		t.Fatalf("Privileged = %v, want true", sc.Privileged)
+	}
+	if sc.RunAsNonRoot == nil || *sc.RunAsNonRoot {
+		t.Fatalf("RunAsNonRoot = %v, want false", sc.RunAsNonRoot)
+	}
+	if sc.RunAsUser == nil || *sc.RunAsUser != 0 {
+		t.Fatalf("RunAsUser = %v, want 0", sc.RunAsUser)
+	}
+	if sc.Capabilities == nil || len(sc.Capabilities.Add) != 2 ||
+		sc.Capabilities.Add[0] != "NET_ADMIN" || sc.Capabilities.Add[1] != "NET_RAW" {
+		t.Fatalf("Capabilities = %#v, want [NET_ADMIN NET_RAW]", sc.Capabilities)
+	}
+}
+
 func TestFindReusableEphemeralContainer(t *testing.T) {
 	privTrue := true
 	privFalse := false
+	runAsNonRootFalse := false
+	rootUID := int64(0)
+	nonRootUID := int64(1000)
 
 	pod := &corev1.Pod{
 		Spec: corev1.PodSpec{
@@ -38,7 +65,9 @@ func TestFindReusableEphemeralContainer(t *testing.T) {
 						Name:  "kubectl-net-curl-aaa111",
 						Image: "nicolaka/netshoot:latest",
 						SecurityContext: &corev1.SecurityContext{
-							Privileged: &privTrue,
+							Privileged:   &privTrue,
+							RunAsNonRoot: &runAsNonRootFalse,
+							RunAsUser:    &rootUID,
 						},
 					},
 				},
@@ -47,7 +76,28 @@ func TestFindReusableEphemeralContainer(t *testing.T) {
 						Name:  "kubectl-net-netstat-fff666",
 						Image: "nicolaka/netshoot:latest",
 						SecurityContext: &corev1.SecurityContext{
+							Privileged:   &privTrue,
+							RunAsNonRoot: &runAsNonRootFalse,
+							RunAsUser:    &rootUID,
+						},
+					},
+				},
+				{
+					EphemeralContainerCommon: corev1.EphemeralContainerCommon{
+						Name:  "kubectl-net-cap-old111",
+						Image: "nicolaka/netshoot:latest",
+						SecurityContext: &corev1.SecurityContext{
 							Privileged: &privTrue,
+						},
+					},
+				},
+				{
+					EphemeralContainerCommon: corev1.EphemeralContainerCommon{
+						Name:  "kubectl-net-ping-uid222",
+						Image: "nicolaka/netshoot:latest",
+						SecurityContext: &corev1.SecurityContext{
+							Privileged: &privTrue,
+							RunAsUser:  &nonRootUID,
 						},
 					},
 				},
@@ -56,7 +106,9 @@ func TestFindReusableEphemeralContainer(t *testing.T) {
 						Name:  "knet-debug-leg000",
 						Image: "nicolaka/netshoot:latest",
 						SecurityContext: &corev1.SecurityContext{
-							Privileged: &privTrue,
+							Privileged:   &privTrue,
+							RunAsNonRoot: &runAsNonRootFalse,
+							RunAsUser:    &rootUID,
 						},
 					},
 				},
@@ -97,6 +149,14 @@ func TestFindReusableEphemeralContainer(t *testing.T) {
 				},
 				{
 					Name:  "kubectl-net-netstat-fff666",
+					State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}},
+				},
+				{
+					Name:  "kubectl-net-cap-old111",
+					State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}},
+				},
+				{
+					Name:  "kubectl-net-ping-uid222",
 					State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}},
 				},
 				{
@@ -183,6 +243,20 @@ func TestFindReusableEphemeralContainer(t *testing.T) {
 			name:              "do not reuse non-privileged container when privileged is required",
 			namePrefix:        "kubectl-net-redis",
 			image:             "redis:latest",
+			requirePrivileged: true,
+			want:              "",
+		},
+		{
+			name:              "do not reuse privileged container without explicit root runAsUser",
+			namePrefix:        "kubectl-net-cap",
+			image:             "nicolaka/netshoot:latest",
+			requirePrivileged: true,
+			want:              "",
+		},
+		{
+			name:              "do not reuse privileged container running as non-root user",
+			namePrefix:        "kubectl-net-ping",
+			image:             "nicolaka/netshoot:latest",
 			requirePrivileged: true,
 			want:              "",
 		},
